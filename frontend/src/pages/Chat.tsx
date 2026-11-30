@@ -25,18 +25,22 @@ const MAX_QUESTIONS = 15;
 const SILENCE_DELAY = 5000;
 const EASE_OUT_EXPO: [number, number, number, number] = [0.16, 1, 0.3, 1];
 
-export const SUPPORTED_LANGUAGES = [
-  { code: "te-IN", label: "తెలుగు (Telugu)", flag: "🇮🇳" },
-  { code: "hi-IN", label: "हिन्दी (Hindi)", flag: "🇮🇳" },
-  { code: "en-IN", label: "English (IN)", flag: "🇮🇳" },
-  { code: "bn-IN", label: "বাংলা (Bengali)", flag: "🇮🇳" },
-  { code: "ta-IN", label: "தமிழ் (Tamil)", flag: "🇮🇳" },
-  { code: "mr-IN", label: "मराठी (Marathi)", flag: "🇮🇳" },
-  { code: "gu-IN", label: "ગુજરાતી (Gujarati)", flag: "🇮🇳" },
-  { code: "kn-IN", label: "ಕನ್ನಡ (Kannada)", flag: "🇮🇳" },
-  { code: "ml-IN", label: "മലയാളം (Malayalam)", flag: "🇮🇳" },
-  { code: "pa-IN", label: "ਪੰਜਾਬੀ (Punjabi)", flag: "🇮🇳" },
-];
+export function detectLanguageCode(text: string): string {
+  if (!text) return "en-IN";
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0x0c00 && code <= 0x0c7f) return "te-IN"; // Telugu
+    if (code >= 0x0900 && code <= 0x097f) return "hi-IN"; // Hindi / Marathi
+    if (code >= 0x0b80 && code <= 0x0bff) return "ta-IN"; // Tamil
+    if (code >= 0x0c80 && code <= 0x0cff) return "kn-IN"; // Kannada
+    if (code >= 0x0d00 && code <= 0x0d7f) return "ml-IN"; // Malayalam
+    if (code >= 0x0980 && code <= 0x09ff) return "bn-IN"; // Bengali
+    if (code >= 0x0a80 && code <= 0x0aff) return "gu-IN"; // Gujarati
+    if (code >= 0x0a00 && code <= 0x0a7f) return "pa-IN"; // Punjabi
+    if (code >= 0x0b00 && code <= 0x0b7f) return "od-IN"; // Odia
+  }
+  return "en-IN";
+}
 
 type Message = {
   role: "user" | "assistant";
@@ -193,8 +197,34 @@ function Chat() {
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [isVoiceEnabled, setIsVoiceEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [selectedLang, setSelectedLang] = useState(SUPPORTED_LANGUAGES[0]);
+  const [userName, setUserName] = useState<string>("");
   const [questionCount, setQuestionCount] = useState(0);
+
+  useEffect(() => {
+    async function loadUserProfile() {
+      const token = localStorage.getItem(TOKEN_KEY);
+      if (!token) return;
+
+      try {
+        const res = await fetch(`${API_URL}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const rawName = data.username || data.name || "";
+          if (rawName) {
+            const first = rawName.split(" ")[0].trim();
+            const formatted = first.charAt(0).toUpperCase() + first.slice(1);
+            setUserName(formatted);
+          }
+        }
+      } catch (err) {
+        console.warn("Could not load user profile:", err);
+      }
+    }
+
+    void loadUserProfile();
+  }, []);
   const [showConversationEndedModal, setShowConversationEndedModal] =
     useState(false);
 
@@ -430,12 +460,14 @@ function Chat() {
         await context.resume();
       }
 
+      const detectedLang = detectLanguageCode(text);
+
       const response = await fetch(`${API_URL}/api/tts/speak`, {
         method: "POST",
         headers: getAuthHeaders(true),
         body: JSON.stringify({
           text,
-          language_code: selectedLang.code,
+          language_code: detectedLang,
         }),
       });
 
@@ -612,6 +644,8 @@ function Chat() {
       let assistantResponse = "";
 
       if (activeDocs.length > 0) {
+        const detectedLang = detectLanguageCode(text);
+
         // Grounded Multilingual Hybrid RAG Query across 1 or 2 PDFs
         const response = await fetch(`${API_URL}/api/rag/query`, {
           method: "POST",
@@ -619,7 +653,7 @@ function Chat() {
           body: JSON.stringify({
             query: text,
             document_ids: activeDocs.map((d) => d.id),
-            language_code: selectedLang.code,
+            language_code: detectedLang,
             with_voice: true,
           }),
         });
@@ -743,7 +777,7 @@ function Chat() {
           const recognition = new SpeechRecognitionClass();
           recognition.continuous = true;
           recognition.interimResults = true;
-          recognition.lang = selectedLang.code;
+          recognition.lang = "en-IN";
 
           recognition.onresult = (event: any) => {
             let currentInterim = "";
@@ -795,7 +829,7 @@ function Chat() {
 
       const wsBase = API_URL.replace(/^http/, "ws");
       const socket = new WebSocket(
-        `${wsBase}/ws/stt?token=${encodeURIComponent(token)}&lang=${encodeURIComponent(selectedLang.code)}`,
+        `${wsBase}/ws/stt?token=${encodeURIComponent(token)}&lang=unknown`,
       );
 
       socket.binaryType = "arraybuffer";
@@ -2031,39 +2065,6 @@ function Chat() {
           </div>
 
           <div className="aura-top-right">
-            {/* Language Selector */}
-            <select
-              value={selectedLang.code}
-              onChange={(e) => {
-                const found = SUPPORTED_LANGUAGES.find(
-                  (l) => l.code === e.target.value
-                );
-                if (found) setSelectedLang(found);
-              }}
-              style={{
-                background: "rgba(255, 255, 255, 0.85)",
-                border: "1px solid rgba(203, 213, 225, 0.8)",
-                color: "#1e293b",
-                borderRadius: "10px",
-                padding: "6px 12px",
-                fontSize: "13px",
-                fontWeight: 500,
-                cursor: "pointer",
-                outline: "none",
-                boxShadow: "0 1px 3px rgba(0, 0, 0, 0.05)",
-              }}
-            >
-              {SUPPORTED_LANGUAGES.map((lang) => (
-                <option
-                  key={lang.code}
-                  value={lang.code}
-                  style={{ background: "#ffffff", color: "#1e293b" }}
-                >
-                  {lang.flag} {lang.label}
-                </option>
-              ))}
-            </select>
-
             <div className="aura-status">
               <span
                 className={`aura-status-dot ${isListening || isSpeaking ? "active" : ""
@@ -2121,7 +2122,9 @@ function Chat() {
                     ? "I'm speaking."
                     : loading
                       ? "Thinking..."
-                      : "Hello, I'm AURA"}
+                      : userName
+                        ? `Hello ${userName}, I'm AURA`
+                        : "Hello, I'm AURA"}
               </h1>
 
               <p className="aura-welcome-description">
