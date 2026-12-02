@@ -192,9 +192,6 @@ function Chat() {
   const [error, setError] = useState("");
   const [speechError, setSpeechError] = useState("");
   const recognitionRef = useRef<any>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const [activeDocs, setActiveDocs] = useState<Array<{ id: number; filename: string; chunks: number }>>([]);
-  const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [isVoiceEnabled, setIsVoiceEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [userName, setUserName] = useState<string>("");
@@ -262,65 +259,6 @@ function Chat() {
 
     return headers;
   }
-
-  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (activeDocs.length >= 2) {
-      setError("You can attach a maximum of 2 documents at a time for comparison.");
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-
-    // Client-side 25 MB guard
-    if (file.size > 25 * 1024 * 1024) {
-      setError(`File is too large. Maximum size is 25 MB (your file: ${(file.size / (1024 * 1024)).toFixed(1)} MB).`);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
-    }
-
-    const token = localStorage.getItem(TOKEN_KEY);
-    if (!token) return;
-
-    setIsUploadingDoc(true);
-    setError("");
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-
-      const res = await fetch(`${API_URL}/api/rag/upload`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.detail || "Upload failed");
-      }
-
-      const data = await res.json();
-      setActiveDocs((prev) => [
-        ...prev,
-        {
-          id: data.document_id,
-          filename: data.filename || file.name,
-          chunks: data.chunks_indexed,
-        },
-      ]);
-    } catch (err: any) {
-      setError(err.message || "Failed to process document");
-    } finally {
-      setIsUploadingDoc(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
-  }
-
-
 
   function handleLogout() {
     clearSilenceTimer();
@@ -551,38 +489,6 @@ function Chat() {
     }
   }
 
-  async function playAudioBase64(base64Audio: string) {
-    try {
-      const context = await unlockAudio();
-      stopSpeech();
-
-      const binary = atob(base64Audio);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {
-        bytes[i] = binary.charCodeAt(i);
-      }
-
-      const audioBuffer = await context.decodeAudioData(bytes.buffer.slice(0));
-      const source = context.createBufferSource();
-      source.buffer = audioBuffer;
-      source.connect(context.destination);
-
-      audioSourceRef.current = source;
-      source.onended = () => {
-        if (audioSourceRef.current === source) {
-          audioSourceRef.current = null;
-          setIsSpeaking(false);
-        }
-      };
-
-      source.start(0);
-      setIsSpeaking(true);
-    } catch (err) {
-      console.error("Audio playback error:", err);
-      setIsSpeaking(false);
-    }
-  }
-
   function toggleVoice() {
     const nextValue = !voiceEnabledRef.current;
 
@@ -641,70 +547,31 @@ function Chat() {
     setLoading(true);
 
     try {
-      let assistantResponse = "";
+      const response = await fetch(`${API_URL}/api/chat`, {
+        method: "POST",
+        headers: getAuthHeaders(true),
+        body: JSON.stringify({
+          message: text,
+          history: conversationHistory,
+        }),
+      });
 
-      if (activeDocs.length > 0) {
-        const detectedLang = detectLanguageCode(text);
+      if (response.status === 401) {
+        handleLogout();
+        return;
+      }
 
-        // Grounded Multilingual Hybrid RAG Query across 1 or 2 PDFs
-        const response = await fetch(`${API_URL}/api/rag/query`, {
-          method: "POST",
-          headers: getAuthHeaders(true),
-          body: JSON.stringify({
-            query: text,
-            document_ids: activeDocs.map((d) => d.id),
-            language_code: detectedLang,
-            with_voice: true,
-          }),
-        });
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => null);
+        throw new Error(errorData?.detail || `Chat error: ${response.status}`);
+      }
 
-        if (response.status === 401) {
-          handleLogout();
-          return;
-        }
+      const data = await response.json();
+      const assistantResponse =
+        data.response || "I couldn't generate a response.";
 
-        if (!response.ok) {
-          const errorData = await response.json().catch(() => null);
-          throw new Error(errorData?.detail || `RAG error: ${response.status}`);
-        }
-
-        const data = await response.json();
-        assistantResponse = data.answer || "I couldn't find an answer in the document.";
-
-        // If backend returned pre-synthesized TTS audio, play it directly
-        if (voiceEnabledRef.current && data.audio) {
-          playAudioBase64(data.audio);
-        } else if (voiceEnabledRef.current && context) {
-          void speakText(assistantResponse);
-        }
-      } else {
-        // Standard Chat
-        const response = await fetch(`${API_URL}/api/chat`, {
-          method: "POST",
-          headers: getAuthHeaders(true),
-          body: JSON.stringify({
-            message: text,
-            history: conversationHistory,
-          }),
-        });
-
-        if (response.status === 401) {
-          handleLogout();
-          return;
-        }
-
-        if (!response.ok) {
-          const errorData = await response.json().catch(() => null);
-          throw new Error(errorData?.detail || `Chat error: ${response.status}`);
-        }
-
-        const data = await response.json();
-        assistantResponse =
-          data.response || "I couldn't generate a response.";
-
-        if (voiceEnabledRef.current && context) {
-          void speakText(assistantResponse);
-        }
+      if (voiceEnabledRef.current && context) {
+        void speakText(assistantResponse);
       }
 
       setMessages((previous) => [
@@ -2253,81 +2120,7 @@ function Chat() {
             </div>
           )}
 
-          {/* Active RAG Document Badges (Up to 2 PDFs) */}
-          {activeDocs.length > 0 && (
-            <div
-              style={{
-                display: "flex",
-                gap: "8px",
-                flexWrap: "wrap",
-                marginBottom: "8px",
-                alignSelf: "flex-start",
-              }}
-            >
-              {activeDocs.map((doc) => (
-                <div
-                  key={doc.id}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "8px",
-                    background: "#eff6ff",
-                    border: "1px solid #bfdbfe",
-                    borderRadius: "20px",
-                    padding: "4px 12px",
-                    fontSize: "12px",
-                    fontWeight: 600,
-                    color: "#1d4ed8",
-                  }}
-                >
-                  <span>📄 {doc.filename} ({doc.chunks} chunks)</span>
-                  <button
-                    onClick={() => setActiveDocs((prev) => prev.filter((d) => d.id !== doc.id))}
-                    style={{
-                      background: "transparent",
-                      border: "none",
-                      cursor: "pointer",
-                      color: "#64748b",
-                      padding: "0 2px",
-                      fontSize: "14px",
-                      lineHeight: 1,
-                    }}
-                    title="Remove document"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-
           <div className="aura-input-wrap">
-            {/* Hidden Document File Picker */}
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleFileUpload}
-              accept=".pdf,.docx"
-              style={{ display: "none" }}
-            />
-
-            <button
-              className="aura-control voice"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={loading || isUploadingDoc || activeDocs.length >= 2}
-              title={
-                activeDocs.length >= 2
-                  ? "Maximum 2 documents attached"
-                  : "Upload PDF or DOCX (up to 25 MB)"
-              }
-            >
-              {isUploadingDoc ? (
-                <span style={{ fontSize: "13px" }}>⏳</span>
-              ) : (
-                <Plus size={18} />
-              )}
-            </button>
-
             <input
               className="aura-input"
               value={message}
@@ -2338,13 +2131,7 @@ function Chat() {
                   void handleSend();
                 }
               }}
-              placeholder={
-                activeDocs.length === 2
-                  ? `Ask anything comparing ${activeDocs[0].filename} and ${activeDocs[1].filename}...`
-                  : activeDocs.length === 1
-                  ? `Ask anything about ${activeDocs[0].filename}...`
-                  : "Ask anything, or tell AURA what's on your mind..."
-              }
+              placeholder="Ask anything, or tell AURA what's on your mind..."
               disabled={loading || questionCount >= MAX_QUESTIONS}
             />
 

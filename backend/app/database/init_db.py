@@ -1,6 +1,6 @@
 from app.database.connection import Base, engine
 from app.models.user import User
-from app.models.rag import UserDocument, DocumentChunk
+from app.models.chat import Conversation, ConversationMessage
 
 
 def create_tables():
