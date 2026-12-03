@@ -1,5 +1,4 @@
-
-from typing import Literal
+from typing import Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -20,6 +19,18 @@ class ChatRequest(BaseModel):
     )
 
 
+class RecommendedProduct(BaseModel):
+    id: str
+    name: str
+    category: Optional[str] = None
+    pack_size: Optional[str] = None
+    price: Optional[Union[float, int, str]] = None
+    image_url: Optional[str] = None
+    reason: str
+    url: str
+
+
 class ChatResponse(BaseModel):
     response: str
     model: str
+    products: list[RecommendedProduct] = Field(default_factory=list)

@@ -19,6 +19,11 @@ import {
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TOKEN_KEY } from "../App";
+import {
+  FreshiozProductCards,
+  MealMindConnector,
+  type RecommendedProduct,
+} from "../components/mealmindfreshioz";
 
 const API_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
 const MAX_QUESTIONS = 15;
@@ -45,6 +50,7 @@ export function detectLanguageCode(text: string): string {
 type Message = {
   role: "user" | "assistant";
   content: string;
+  products?: RecommendedProduct[];
 };
 
 type DeepgramResult = {
@@ -579,6 +585,7 @@ function Chat() {
         {
           role: "assistant",
           content: assistantResponse,
+          products: Array.isArray(data.products) ? data.products : [],
         },
       ]);
     } catch (err) {
@@ -1896,6 +1903,8 @@ function Chat() {
             )}
           </div>
 
+          <MealMindConnector tokenKey={TOKEN_KEY} compact={!sidebarOpen} />
+
           <button
             className="aura-logout-btn"
             onClick={handleLogout}
@@ -2058,6 +2067,10 @@ function Chat() {
                           item.content
                         )}
                       </div>
+
+                      {item.role === "assistant" && (
+                        <FreshiozProductCards products={item.products} />
+                      )}
                     </div>
                   </motion.div>
                 ))}

@@ -46,3 +46,9 @@ DEEPGRAM_MODEL = SARVAM_STT_MODEL
 CARTESIA_API_KEY = SARVAM_API_KEY
 CARTESIA_MODEL = SARVAM_TTS_MODEL
 CARTESIA_VOICE_ID = SARVAM_DEFAULT_SPEAKER
+
+# MealMind & Freshioz Integration
+MEALMIND_API_URL = os.getenv("MEALMIND_API_URL", "https://mealmind-backend-qoa4.onrender.com").rstrip("/")
+FRESHIOZ_API_URL = os.getenv("FRESHIOZ_API_URL", "https://api.freshioz.com").rstrip("/")
+FRESHIOZ_WEB_URL = os.getenv("FRESHIOZ_WEB_URL", "https://freshioz.com").rstrip("/")
+FRESHIOZ_CATALOG_TTL_SECONDS = int(os.getenv("FRESHIOZ_CATALOG_TTL_SECONDS", "900"))

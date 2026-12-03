@@ -9,7 +9,7 @@ from app.database.connection import engine, Base
 from app.models import *  # Ensure all tables (users, conversations) are registered
 from app.services.llm.sarvam_service import _client as llm_client
 from app.services.tts.sarvam_tts_service import _tts_client
-
+from app.api.mealmind import router as mealmind_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -42,7 +42,7 @@ app.include_router(auth_router)
 app.include_router(chat_router)
 app.include_router(voice_router)
 app.include_router(tts_router)
-
+app.include_router(mealmind_router)
 
 @app.get("/")
 async def root():
